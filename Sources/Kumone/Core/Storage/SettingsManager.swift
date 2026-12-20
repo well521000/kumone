@@ -86,6 +86,25 @@ enum LyricsAnnotation: String, CaseIterable, Identifiable {
     }
 }
 
+/// How the synced lyrics sit on the iPhone now-playing page.
+public enum LyricsStyle: String, CaseIterable, Identifiable {
+    /// The layout the app has always used: the active line sits in the
+    /// middle of the page.
+    case classic
+    /// The "AM 风格" layout: the active line sits higher, grows a little
+    /// more and the rest of the list steps back.
+    case am
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .classic: return String(localized: "经典")
+        case .am: return String(localized: "AM 风格")
+        }
+    }
+}
+
 public enum NowPlayingMode: String, CaseIterable, Identifiable {
     case vinyl
     case classic
@@ -158,6 +177,7 @@ final class SettingsManager: ObservableObject {
         static let desktopLyrics = "settings.showDesktopLyrics"
         static let showHotSearch = "settings.showHotSearch"
         static let lyricsFontScale = "settings.lyricsFontScale"
+        static let lyricsStyle = "settings.lyricsStyle"
         static let automix = "settings.automixEnabled"
         static let automixTransitions = "settings.automixTransitions"
         static let automixOrder = "settings.automixOrder"
@@ -359,6 +379,12 @@ final class SettingsManager: ObservableObject {
             }
             UserDefaults.standard.set(lyricsFontScale, forKey: Keys.lyricsFontScale)
         }
+    }
+
+    /// Where the now-playing lyrics put the active line, and how much the
+    /// other lines step back (#iOS only; the Mac page keeps its layout).
+    @Published var lyricsStyle: LyricsStyle {
+        didSet { UserDefaults.standard.set(lyricsStyle.rawValue, forKey: Keys.lyricsStyle) }
     }
 
     /// Floating desktop lyrics window (LyricsX-style).
@@ -594,6 +620,15 @@ final class SettingsManager: ObservableObject {
         showHotSearch = defaults.flag(Keys.showHotSearch, default: true)
         lyricsFontScale = Self.normalizedLyricsFontScale(
             defaults.object(forKey: Keys.lyricsFontScale) as? Double ?? 1)
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            lyricsStyle = defaults.string(forKey: Keys.lyricsStyle).flatMap(LyricsStyle.init) ?? .classic
+        } else {
+            lyricsStyle = .classic
+        }
+        #else
+        lyricsStyle = .classic
+        #endif
         automixEnabled = defaults.flag(Keys.automix, default: false)
         automixTransitionsEnabled =
             defaults.flag(Keys.automixTransitions, default: true)

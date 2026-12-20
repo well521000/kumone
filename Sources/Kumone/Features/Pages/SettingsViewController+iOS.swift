@@ -284,6 +284,15 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
                 settings.showMainWindowAmbientBackground = $0
             },
         ]
+        if #available(iOS 18.0, *) {
+            let index = rows.firstIndex { $0.id == "hotSearch" } ?? rows.count
+            rows.insert(contentsOf: [
+                menu("lyricsStyle", String(localized: "歌词样式"), LyricsStyle.allCases,
+                     selected: settings.lyricsStyle, name: \.displayName) { settings.lyricsStyle = $0 },
+                caption("lyricsStyleCaption",
+                        String(localized: "AM 风格让当前句停在播放页上方，放大正在唱的那一句，其余行退到后面")),
+            ], at: index)
+        }
         if settings.showMainWindowAmbientBackground {
             rows.append(ambientIntensityRow())
         }

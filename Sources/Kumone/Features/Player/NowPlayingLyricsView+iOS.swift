@@ -58,6 +58,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private var needsAdoptCursor = true
     private var cells: [Int: LineCell] = [:]
     private var pool: [LineCell] = []
+    private var amView: AMLyricsView?
     private var scrollAnimator: UIViewPropertyAnimator?
     private var isWindowVisible = false
 
@@ -110,6 +111,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
         addGestureRecognizer(tap)
 
         observe()
+        updateAMView()
     }
 
     @available(*, unavailable)
@@ -119,6 +121,64 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
         resumeTask?.cancel()
         settleTask?.cancel()
         selectionTimeoutTask?.cancel()
+    }
+
+    /// The self-contained AM lyrics engine, on iOS 18 and later, for the two
+    /// full-page columns only.
+    private var usesAMStyle: Bool {
+        guard #available(iOS 18.0, *), settings.lyricsStyle == .am else { return false }
+        return kind == .immersive || kind == .classic
+    }
+
+    private func makeAMLines() -> [AMLyricsLine] {
+        guard let lyrics else { return [] }
+        return lyrics.lines.map { line in
+            let words = (line.words ?? []).map {
+                AMLyricsWord(text: $0.text, start: $0.start, duration: $0.duration)
+            }
+            let ruby: [AMLyricsRuby]? = line.furigana?.map {
+                AMLyricsRuby(text: $0.text, reading: $0.ruby ?? "")
+            }
+            return AMLyricsLine(text: line.text, start: line.time, end: line.end, words: words,
+                                translation: line.translation, romaji: line.romaji, ruby: ruby)
+        }
+    }
+
+    private func amStyleForView() -> AMLyricsStyle {
+        var style = AMLyricsStyle()
+        style.fontSize = 30 * CGFloat(settings.lyricsFontScale)
+        style.horizontalPadding = horizontalPadding
+        style.rowSpacing = 0
+        return style
+    }
+
+    private func updateAMView() {
+        guard usesAMStyle else {
+            if let amView { amView.removeFromSuperview(); self.amView = nil }
+            container.isHidden = false
+            stateView.isHidden = false
+            return
+        }
+        let view: AMLyricsView
+        if let amView {
+            view = amView
+        } else {
+            let made = AMLyricsView(style: amStyleForView())
+            made.timeProvider = { Self.wipeTime() }
+            made.onSeek = { [weak self] time in
+                guard let self else { return }
+                self.player.seek(to: time) { }
+            }
+            addSubview(made)
+            amView = made
+            view = made
+        }
+        view.style = amStyleForView()
+        view.lines = makeAMLines()
+        view.frame = bounds
+        view.isHidden = lyrics?.isEmpty ?? true
+        container.isHidden = true
+        stateView.isHidden = true
     }
 
     // MARK: Observation
@@ -149,6 +209,10 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
         }
         player.$isPlaying
             .sinkDistinctOnMain { [weak self] _ in DispatchQueue.main.async { self?.updateWipe() } }
+            .store(in: &bag)
+        settings.$lyricsStyle
+            .dropFirst()
+            .sinkOnMain { [weak self] _ in DispatchQueue.main.async { self?.updateAMView() } }
             .store(in: &bag)
         Publishers.Merge4(
             settings.$lyricsAnnotation.map { _ in () },
@@ -203,6 +267,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
             self.needsAdoptCursor = true
             self.rebuildContents(remeasure: true)
             self.updateStateView()
+            self.updateAMView()
         }
     }
 
@@ -218,9 +283,16 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     private func textSettingsChanged() {
         rebuildContents(remeasure: true)
+        updateAMView()
     }
 
     private func updateStateView() {
+        if usesAMStyle {
+            stateView.isHidden = true
+            container.isHidden = true
+            return
+        }
+        container.isHidden = false
         let state: LyricsStateView.State
         if let lyrics, !lyrics.isEmpty {
             state = .none
@@ -409,6 +481,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
             recomputeFrames()
         }
         updateVisibleCells()
+        amView?.frame = bounds
         if needsAdoptCursor, !lines.isEmpty {
             needsAdoptCursor = false
             adoptCursor()
