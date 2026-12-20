@@ -36,6 +36,24 @@ struct DisplaySettingsTests {
                 == SettingsManager.lyricsFontScaleRange.upperBound)
     }
 
+    // The iOS lyrics style: classic by default, and a chosen style sticks.
+    @Test func lyricsStyleIsKept() {
+        let settings = SettingsManager.shared
+        let original = settings.lyricsStyle
+        let stored = UserDefaults.standard.object(forKey: SettingsManager.Keys.lyricsStyle)
+        defer {
+            settings.lyricsStyle = original
+            UserDefaults.standard.set(stored, forKey: SettingsManager.Keys.lyricsStyle)
+        }
+
+        settings.lyricsStyle = .am
+        #expect(settings.lyricsStyle == .am)
+        #expect(UserDefaults.standard.string(forKey: SettingsManager.Keys.lyricsStyle) == LyricsStyle.am.rawValue)
+
+        settings.lyricsStyle = .classic
+        #expect(settings.lyricsStyle == .classic)
+    }
+
     @Test func hotSearchCanBeHidden() {
         let settings = SettingsManager.shared
         let original = settings.showHotSearch

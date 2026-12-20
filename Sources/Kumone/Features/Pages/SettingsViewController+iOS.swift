@@ -278,6 +278,10 @@ final class SettingsViewController: SettingsListController, UIDocumentPickerDele
             caption("annotationCaption",
                     String(localized: "罗马音在歌词上方另起一行，汉字读音把假名标在汉字正上方；缺少官方罗马音时自动生成读音")),
             lyricsFontRow(),
+            menu("lyricsStyle", String(localized: "歌词样式"), LyricsStyle.allCases,
+                 selected: settings.lyricsStyle, name: \.displayName) { settings.lyricsStyle = $0 },
+            caption("lyricsStyleCaption",
+                    String(localized: "AM 风格让当前句停在播放页上方，放大正在唱的那一句，其余行退到后面")),
             toggle("hotSearch", String(localized: "显示热搜"), settings.showHotSearch) { settings.showHotSearch = $0 },
             caption("hotSearchCaption", String(localized: "在搜索页显示热搜榜")),
             toggle("ambient", String(localized: "主界面环境色"), settings.showMainWindowAmbientBackground) {

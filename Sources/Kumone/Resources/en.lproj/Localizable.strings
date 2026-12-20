@@ -771,6 +771,10 @@
 
 /* Native now-playing page: lyrics size menu (#187) */
 "歌词字号" = "Lyrics Size";
+"歌词样式" = "Lyrics Style";
+"经典" = "Classic";
+"AM 风格" = "AM Style";
+"AM 风格让当前句停在播放页上方，放大正在唱的那一句，其余行退到后面" = "AM Style keeps the line being sung near the top of the page, larger and brighter than the rest";
 "放大歌词" = "Larger Lyrics";
 "缩小歌词" = "Smaller Lyrics";
 "恢复默认字号" = "Default Size";

@@ -159,6 +159,10 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
         .dropFirst(4)
         .sinkOnMain { [weak self] in DispatchQueue.main.async { self?.textSettingsChanged() } }
         .store(in: &bag)
+        settings.$lyricsStyle
+            .dropFirst()
+            .sinkOnMain { [weak self] _ in DispatchQueue.main.async { self?.lyricsStyleChanged() } }
+            .store(in: &bag)
         player.hasCurrentTrackPublisher
             .sinkDistinctOnMain { [weak self] _ in self?.updateStateView() }
             .store(in: &bag)
@@ -220,6 +224,15 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
         rebuildContents(remeasure: true)
     }
 
+    /// The rows change size and the active line moves to its new anchor, so
+    /// rebuild and park it there without an animation.
+    private func lyricsStyleChanged() {
+        rebuildContents(remeasure: true)
+        guard !isUserScrolling, let activeIndex, frames.indices.contains(activeIndex),
+              scrollView.bounds.height > 0 else { return }
+        scroll(to: activeIndex, animation: nil)
+    }
+
     private func updateStateView() {
         let state: LyricsStateView.State
         if let lyrics, !lyrics.isEmpty {
@@ -266,7 +279,19 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     private var fontScale: CGFloat { CGFloat(settings.lyricsFontScale) }
 
+    /// Whether the page uses the `AM 风格` layout. Only the two full-page
+    /// columns take part; the panel and the picker keep their own layouts.
+    private var usesAMStyle: Bool {
+        guard settings.lyricsStyle == .am else { return false }
+        return kind == .immersive || kind == .classic
+    }
+
+    /// Where the `AM 风格` layout parks the active line, as a share of the
+    /// page height.
+    private static let amAnchor: CGFloat = 0.35
+
     private var spacing: CGFloat {
+        if usesAMStyle { return kind == .classic ? 28 : 26 }
         switch kind {
         case .immersive: return 22
         case .classic: return 26
@@ -288,6 +313,11 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     private var insets: (top: CGFloat, bottom: CGFloat) {
         let height = bounds.height
+        if usesAMStyle, height > 0 {
+            // A screen split at the active line: every line, the first and
+            // the last included, can reach the 35% position.
+            return (height * Self.amAnchor, height * (1 - Self.amAnchor))
+        }
         switch kind {
         case .immersive: return (72, 96)
         case .classic: return (200, 240)
@@ -299,6 +329,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     /// Visual scale of a line (layout keeps its unscaled box).
     private func lineScale(active: Bool) -> CGFloat {
+        if usesAMStyle { return active ? 1.03 : 1 }
         switch kind {
         case .immersive, .classic: return active ? 1.02 : 1
         case .karaoke: return active ? 1 : 0.97
@@ -331,6 +362,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     private func style(active: Bool) -> NativeKaraokeLineView.Style {
         let scale = fontScale
+        if usesAMStyle { return amStyle(active: active, scale: scale) }
         // Unsynced words read as one block of plain text: no line is dimmed
         // as "not yet sung".
         let inactiveMain: CGFloat = isSynced ? 0.45 : 0.8
@@ -380,6 +412,28 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
             style.aboveSize = (active ? 12 : 11) * scale
             style.secondaryColor = (active ? UIColor.secondaryLabel : UIColor.tertiaryLabel).resolvedColor(with: traits)
             style.spacing = 3
+        }
+        return style
+    }
+
+    /// The `AM 风格` line: the active line is larger and bold, the rest sit
+    /// smaller and dimmer.
+    private func amStyle(active: Bool, scale: CGFloat) -> NativeKaraokeLineView.Style {
+        let inactiveMain: CGFloat = isSynced ? 0.38 : 0.8
+        var style = NativeKaraokeLineView.Style(
+            size: (active ? 30 : 19) * scale,
+            weight: active ? .bold : .semibold)
+        style.color = UIColor.white.withAlphaComponent(active ? 1 : inactiveMain)
+        style.secondarySize = (active ? 17 : 13) * scale
+        style.aboveSize = (active ? 16 : 12) * scale
+        style.secondaryWeight = .medium
+        style.secondaryColor = UIColor.white.withAlphaComponent(active ? 0.72 : 0.32)
+        style.aboveColor = UIColor.white.withAlphaComponent(active ? 0.68 : 0.28)
+        style.spacing = 6
+        style.softWipe = true
+        if active {
+            style.shadow = .init(color: UIColor.black.withAlphaComponent(0.4), radius: 16,
+                                 offset: CGSize(width: 0, height: 5))
         }
         return style
     }
@@ -613,6 +667,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
                 cell.lineView.layer.add(fade, forKey: "restyle")
             }
             let (response, damping): (CGFloat, CGFloat) = {
+                if usesAMStyle { return (0.55, 0.75) }
                 switch kind {
                 case .immersive, .karaoke: return (0.35, 0.85)
                 case .minimal: return (0.28, 0.9)
@@ -643,6 +698,7 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
     }
 
     private var followAnimation: ScrollAnimation {
+        if usesAMStyle { return .spring(0.55, 0.75) }
         switch kind {
         case .immersive, .minimal:
             return .curve(UICubicTimingParameters(controlPoint1: CGPoint(x: 0.22, y: 1), controlPoint2: CGPoint(x: 0.36, y: 1)), 0.38)
@@ -692,7 +748,11 @@ final class NowPlayingLyricsView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private func targetOffset(for index: Int) -> CGPoint {
         let frame = frames[index]
         let maxOffset = max(scrollView.contentSize.height - scrollView.bounds.height, 0)
-        let y = min(max(frame.midY - scrollView.bounds.height / 2, 0), maxOffset)
+        let height = scrollView.bounds.height
+        // `AM 风格` parks the active line at 35% of the page; the other
+        // layouts keep it centred.
+        let anchor = usesAMStyle ? height * Self.amAnchor : height / 2
+        let y = min(max(frame.midY - anchor, 0), maxOffset)
         return CGPoint(x: 0, y: y.rounded())
     }
 

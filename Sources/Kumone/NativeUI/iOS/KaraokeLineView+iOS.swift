@@ -10,7 +10,9 @@
 // only moves those rectangles — the sung characters show bright, the one
 // being sung blends between the two by how far it has faded in, the rest stay
 // dim — which composites to exactly the per-character opacities
-// `KaraokeWipe.alphas` describes, without rebuilding the line.
+// `KaraokeWipe.alphas` describes, without rebuilding the line. With
+// `Style.softWipe` the bright copy is instead swept by a solid bar and a
+// soft gradient edge, so the highlight crosses each glyph continuously.
 //
 // Optional secondary lines sit above (romaji) and below (translation) the main
 // text, in their own font and colour. `progress` nil draws the main line
@@ -37,6 +39,8 @@ final class NativeKaraokeLineView: UIView {
         var alignment: NSTextAlignment = .left
         /// How bright unsung characters are, relative to `color`.
         var unsungOpacity: CGFloat = KaraokeWipe.unsungLevel
+        /// Consecutive soft-edge sweep instead of a character-at-a-time wipe.
+        var softWipe = false
         /// Furigana: size relative to the base text, opacity relative to `color`.
         var rubyScale: CGFloat = 0.5
         var rubyOpacity: CGFloat = 0.72
@@ -118,6 +122,9 @@ final class NativeKaraokeLineView: UIView {
     /// Per text line: lit, current and unsung rectangles in each mask.
     private var litBands: [(lit: CALayer, current: CALayer)] = []
     private var dimBands: [(unsung: CALayer, current: CALayer)] = []
+    /// Per text line: lit bar and soft leading edge for `softWipe`.
+    private var sweepBands: [(solid: CALayer, edge: CAGradientLayer)] = []
+    private var bandsSoft: Bool?
     private var layoutCache: Layout?
     private var renderedScale: CGFloat = 0
     private var renderedBounds: CGSize = .zero
@@ -248,15 +255,35 @@ final class NativeKaraokeLineView: UIView {
 
     private func rebuildBands(for layout: Layout) {
         let lines = layout.main?.lines.count ?? 0
+        let soft = style.softWipe
+        guard litBands.count != lines || bandsSoft != soft else { return }
+        bandsSoft = soft
+        litMask.sublayers?.forEach { $0.removeFromSuperlayer() }
+        dimMask.sublayers?.forEach { $0.removeFromSuperlayer() }
+        sweepBands.removeAll()
         func band() -> CALayer {
             let layer = CALayer()
             layer.backgroundColor = UIColor.black.cgColor
             layer.actions = Self.noActions
             return layer
         }
-        if litBands.count != lines {
-            litMask.sublayers?.forEach { $0.removeFromSuperlayer() }
-            dimMask.sublayers?.forEach { $0.removeFromSuperlayer() }
+        if soft {
+            litBands = []
+            dimBands = []
+            sweepBands = (0..<lines).map { _ in
+                let solid = CALayer()
+                solid.backgroundColor = UIColor.black.cgColor
+                solid.actions = Self.noActions
+                let edge = CAGradientLayer()
+                edge.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
+                edge.startPoint = CGPoint(x: 0, y: 0.5)
+                edge.endPoint = CGPoint(x: 1, y: 0.5)
+                edge.actions = Self.noActions
+                litMask.addSublayer(solid)
+                litMask.addSublayer(edge)
+                return (solid: solid, edge: edge)
+            }
+        } else {
             litBands = (0..<lines).map { _ in (band(), band()) }
             dimBands = (0..<lines).map { _ in (band(), band()) }
             for pair in litBands { litMask.addSublayer(pair.lit); litMask.addSublayer(pair.current) }
@@ -271,7 +298,7 @@ final class NativeKaraokeLineView: UIView {
         CATransaction.setDisableActions(true)
         dimLayer.opacity = Float(style.unsungOpacity)
         dimLayer.isHidden = !wiping
-        dimLayer.mask = wiping ? dimMask : nil
+        dimLayer.mask = wiping && !style.softWipe ? dimMask : nil
         litLayer.mask = wiping ? litMask : nil
         CATransaction.commit()
         appliedQuantum = -1
@@ -293,6 +320,31 @@ final class NativeKaraokeLineView: UIView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if style.softWipe {
+            litMask.frame = CGRect(origin: .zero, size: main.imageSize)
+            for (index, line) in main.lines.enumerated() where index < sweepBands.count {
+                let band = sweepBands[index]
+                let y = line.bandTop, height = line.bandHeight
+                if full >= line.characters.upperBound {
+                    band.solid.isHidden = false
+                    band.solid.frame = CGRect(x: 0, y: y, width: width, height: height)
+                    band.edge.isHidden = true
+                } else if full < line.characters.lowerBound || full >= count {
+                    band.solid.isHidden = true
+                    band.edge.isHidden = true
+                } else {
+                    let span = main.spans[full]
+                    let x = span.lowerBound + (span.upperBound - span.lowerBound) * fraction
+                    let fade = min(max((span.upperBound - span.lowerBound) * 0.5, 4), 18)
+                    band.solid.isHidden = x <= 0
+                    band.solid.frame = CGRect(x: 0, y: y, width: x, height: height)
+                    band.edge.isHidden = false
+                    band.edge.frame = CGRect(x: x, y: y, width: fade, height: height)
+                }
+            }
+            CATransaction.commit()
+            return
+        }
         dimMask.frame = CGRect(origin: .zero, size: main.imageSize)
         litMask.frame = dimMask.frame
         for (index, line) in main.lines.enumerated() where index < litBands.count {
